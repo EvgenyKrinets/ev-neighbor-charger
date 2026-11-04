@@ -46,11 +46,12 @@ class LifecycleTests(ScheduleTests):
         calls=[]
         self.hass.data={'charger':{'entry':self.data}}
         self.data.update(unsubs=[lambda:calls.append('listener')],timer=lambda:calls.append('timer'))
-        self.ns.update(HomeAssistant=object,DOMAIN='charger',async_dispatcher_send=lambda *a:calls.append('signal'),async_remove_panel=lambda *a:calls.append('panel'))
+        self.ns.update(_release_group_restrictions=AsyncMock(),HomeAssistant=object,DOMAIN='charger',async_dispatcher_send=lambda *a:calls.append('signal'),async_remove_panel=lambda *a:calls.append('panel'))
         exec(functions(['async_unload_entry'],False),self.ns)
         self.assertTrue(await self.ns['async_unload_entry'](self.hass,self.entry))
         self.assertTrue(self.data['stopped']);self.assertNotIn('entry',self.hass.data['charger'])
         self.assertEqual(calls,['signal','listener','timer','panel'])
+        self.ns['_release_group_restrictions'].assert_awaited_once_with(self.hass,self.data)
 
     async def test_legacy_migration_restores_only_unchanged_empty_memberships(self):
         users={

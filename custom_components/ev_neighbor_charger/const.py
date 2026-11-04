@@ -1,4 +1,4 @@
-VERSION = "0.4.19"
+VERSION = "0.4.20"
 DOMAIN = "ev_neighbor_charger"
 PLATFORMS = []
 CONF_SWITCH = "switch_entity"
@@ -18,3 +18,5 @@ PANEL_PATH = "ev-neighbor-charger"
 PANEL_ELEMENT = "ev-neighbor-charger-panel"
 
 
+
+CONF_MANAGE_USER_GROUPS = "manage_user_groups"

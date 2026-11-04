@@ -12,10 +12,12 @@
           "allowed_users": "Users allowed to start charging",
           "idle_watts": "Idle power threshold (W)",
           "idle_seconds": "Shutoff delay (seconds)",
-          "restrict_users": "Show the charging page in kiosk mode for selected users"
+          "restrict_users": "Show the charging page in kiosk mode for selected users",
+          "manage_user_groups": "Restrict selected users’ Home Assistant permissions (opt-in)"
         },
         "data_description": {
-          "restrict_users": "Hides Home Assistant navigation and opens the charging page for selected non-admin users. This changes display only, not account groups or permissions. Administrators manage account access in Home Assistant. Kiosk mode does not isolate users from other Home Assistant APIs."
+          "restrict_users": "Hides Home Assistant navigation and opens the charging page for selected non-admin users. This changes display only, not account groups or permissions. Administrators manage account access in Home Assistant. Kiosk mode does not isolate users from other Home Assistant APIs.",
+          "manage_user_groups": "Off by default. Explicitly enabling this removes ALL Home Assistant group memberships from selected non-admin users, blocking general entity reading and control. EV Charger commands remain available to allowed users. Original groups are saved before changes and restored on unload/disable, removal, or configuration reload. New group memberships assigned by an administrator are preserved. This is separate from display-only kiosk mode; it is not full API isolation."
         }
       }
     },
@@ -48,10 +50,12 @@
           "allowed_users": "Users allowed to start charging",
           "idle_watts": "Idle power threshold (W)",
           "idle_seconds": "Shutoff delay (seconds)",
-          "restrict_users": "Show the charging page in kiosk mode for selected users"
+          "restrict_users": "Show the charging page in kiosk mode for selected users",
+          "manage_user_groups": "Restrict selected users’ Home Assistant permissions (opt-in)"
         },
         "data_description": {
-          "restrict_users": "Hides Home Assistant navigation and opens the charging page for selected non-admin users. This changes display only, not account groups or permissions. Administrators manage account access in Home Assistant. Kiosk mode does not isolate users from other Home Assistant APIs."
+          "restrict_users": "Hides Home Assistant navigation and opens the charging page for selected non-admin users. This changes display only, not account groups or permissions. Administrators manage account access in Home Assistant. Kiosk mode does not isolate users from other Home Assistant APIs.",
+          "manage_user_groups": "Off by default. Explicitly enabling this removes ALL Home Assistant group memberships from selected non-admin users, blocking general entity reading and control. EV Charger commands remain available to allowed users. Original groups are saved before changes and restored on unload/disable, removal, or configuration reload. New group memberships assigned by an administrator are preserved. This is separate from display-only kiosk mode; it is not full API isolation."
         }
       },
       "mail": {

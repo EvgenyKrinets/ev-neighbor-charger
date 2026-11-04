@@ -21,7 +21,7 @@ from homeassistant.core import Context
 
 from .const import (
     CONF_ENERGY, CONF_IDLE_SECONDS, CONF_IDLE_W, CONF_POWER, CONF_RATE,
-    CONF_SWITCH, CONF_USERS, CONF_KIOSK_USERS, DOMAIN, PANEL_ELEMENT, PANEL_PATH, STORAGE_KEY,
+    CONF_SWITCH, CONF_USERS, CONF_KIOSK_USERS, CONF_MANAGE_USER_GROUPS, DOMAIN, PANEL_ELEMENT, PANEL_PATH, STORAGE_KEY,
     STORAGE_VERSION, VERSION,
 )
 
@@ -53,6 +53,32 @@ async def _restore_legacy_groups(hass, managed_users):
             await hass.auth.async_update_user(user, group_ids=group_ids)
 
 
+async def _apply_group_restrictions(hass, data, user_ids):
+    """Explicit opt-in only. Persist each backup before removing memberships."""
+    try:
+        for user_id in user_ids:
+            user = await hass.auth.async_get_user(user_id)
+            if not user or user.is_admin or not user.groups:
+                continue
+            data["managed_users"][user_id] = [group.id for group in user.groups]
+            stored = await data["store"].async_load() or {}
+            stored["managed_users"] = dict(data["managed_users"])
+            await data["store"].async_save(stored)
+            await hass.auth.async_update_user(user, group_ids=[])
+    except Exception:
+        await _release_group_restrictions(hass, data)
+        raise
+
+
+async def _release_group_restrictions(hass, data):
+    """Restore our changes, preserving any new administrator memberships."""
+    await _restore_legacy_groups(hass, data.get("managed_users", {}))
+    stored = await data["store"].async_load() or {}
+    stored["managed_users"] = {}
+    await data["store"].async_save(stored)
+    data["managed_users"] = {}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry):
     settings = _settings(entry)
     # Normalize the legacy setup title without changing the config entry ID.
@@ -62,7 +88,8 @@ async def async_setup_entry(hass: HomeAssistant, entry):
     stored = await store.async_load() or {"sessions": [], "active": None}
     # Migration only: releases through 0.4.18 removed all groups. Restore
     # the saved groups only for accounts that still have no memberships.
-    # Existing administrator changes take precedence. Never restrict groups again.
+    # Existing administrator changes take precedence. Legacy kiosk preferences
+    # never enable the new opt-in permission setting.
     await _restore_legacy_groups(hass, stored.get("managed_users", {}))
     managed_users = {}
 
@@ -496,6 +523,12 @@ async def async_setup_entry(hass: HomeAssistant, entry):
             require_admin=False,
         )
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    if settings.get(CONF_MANAGE_USER_GROUPS, False):
+        try:
+            await _apply_group_restrictions(hass, data, settings.get(CONF_USERS, []))
+        except Exception:
+            await async_unload_entry(hass, entry)
+            raise
     return True
 
 
@@ -513,6 +546,8 @@ async def async_unload_entry(hass: HomeAssistant, entry):
         if data.get("timer"):
             data["timer"]()
     async_remove_panel(hass, PANEL_PATH)
+    if data:
+        await _release_group_restrictions(hass, data)
     return True
 
 

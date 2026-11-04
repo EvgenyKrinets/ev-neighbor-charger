@@ -63,15 +63,27 @@ Period filters use the viewing device's local timezone and session start date. M
 
 Administrators see all history and can open the normal Home Assistant menu. Allowed users see only their own charging history and save their own email through the **@** button.
 
-The optional **kiosk mode** opens the charging page and hides navigation for selected non-admin users. It changes display only: **EV Charger does not remove users from groups or manage their Home Assistant permissions**. Administrators configure account groups and access in Home Assistant. Each charger command separately checks the allowed user list; neighbors receive only their own session history.
+The optional **kiosk mode** opens the charging page and hides navigation for selected non-admin users. It changes display only: **kiosk mode does not modify groups or permissions**. Administrators configure account groups and access in Home Assistant. Each charger command separately checks the allowed user list; neighbors receive only their own session history.
 
 **Kiosk mode is not security isolation from other Home Assistant APIs.** Use dedicated neighbor accounts with permissions configured by the administrator. Use a separate portal if full isolation is required. Administrators are never put in kiosk mode.
+
+### Optional permission restriction (explicit opt-in, 0.4.20)
+
+**Configure → Charging and access → Restrict selected users’ Home Assistant permissions** is a separate switch, **off by default**, including upgrades. Old kiosk settings never enable it. Only an administrator can explicitly enable it in the native integration configuration.
+
+When enabled, EV Charger saves the selected non-admin users’ current group memberships before removing all groups. This blocks general entity read and control access; it is **not Home Assistant Read Only**. The integration’s authenticated charger commands still use the allowed-user list. Administrators are never restricted.
+
+Original groups are restored on integration unload/disable, entry removal, options reload, or when the restriction is disabled. If an administrator has assigned new groups in the meantime, those groups are preserved rather than overwritten. A crash/restart recovers saved groups before applying an explicitly enabled restriction again. If installation files are deleted manually without unloading the integration, automatic restoration cannot run: restore account groups manually in HA. This option is not full isolation from all HA APIs.
+
+**Русский:** отдельная опция ограничения прав по умолчанию выключена. Явное включение убирает все группы выбранных пользователей, включая общее чтение сущностей. Группы восстанавливаются при выгрузке/отключении или удалении интеграции. Новые группы администратора не перезаписываются. Киоск настраивается независимо.
+
+**עברית:** הגבלת הרשאות היא אפשרות נפרדת וכבויה כברירת מחדל. הפעלה מפורשת מסירה את כל קבוצות המשתמשים שנבחרו, כולל גישת קריאה כללית. הקבוצות משוחזרות בפריקה, השבתה או הסרה, תוך שמירת קבוצות חדשות שהמנהל הקצה. מצב קיוסק מוגדר בנפרד.
 
 ### Upgrading from 0.4.18 or earlier
 
 Older releases could remove all groups from selected users. On first setup after upgrading, saved groups are restored only for non-admin accounts that still have no groups. If the administrator already assigned groups, those memberships are preserved. The legacy group backup is then cleared. Check the neighbor accounts under **Settings → People → Users** and explicitly choose their access. Existing kiosk preferences, history, profiles and reservations remain stored.
 
-Disabling or removing the integration removes its sidebar panel, releases kiosk navigation and makes its WebSocket commands refuse requests. It does not change account groups or switch off a charging session on unload. Re-enable the integration to resume management.
+Disabling or removing the integration removes its sidebar panel, releases kiosk navigation and makes its WebSocket commands refuse requests. It restores group memberships changed by the optional permission restriction, and does not switch off a charging session on unload. Re-enable the integration to resume management.
 
 ## Email setup
 
