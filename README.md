@@ -25,14 +25,13 @@ Share one EV charger through Home Assistant. The Home Assistant domain remains `
 
 ## Install with HACS
 
-The application for inclusion in the default HACS catalogue is being prepared. Until accepted, add this as a custom repository:
+1. Open **HACS**, search for **EV Charger**, and download the integration.
+2. Restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration → EV Charger** (older installations may show **EV Neighbor Charger**).
+4. Select the switch, energy and power sensors, tariff, allowed users and shutoff settings.
+5. Open **EV зарядка** in the sidebar.
 
-1. Open **HACS → ⋮ → Custom repositories**.
-2. Add `https://github.com/EvgenyKrinets/ev-neighbor-charger`; category **Integration**.
-3. Download **EV Charger** (older installations may show **EV Neighbor Charger**) and restart Home Assistant.
-4. Open **Settings → Devices & services → Add integration → EV Charger (older versions: EV Neighbor Charger)**.
-5. Select the charger switch, energy and power sensors, tariff, allowed users and shutoff settings.
-6. Open **EV зарядка** in the sidebar.
+If the integration does not yet appear in HACS search, add `https://github.com/EvgenyKrinets/ev-neighbor-charger` under **HACS → ⋮ → Custom repositories**, category **Integration**, then download it and follow the steps above.
 
 The charger must be off and the energy sensor numeric before starting a session. Settings can later be changed using **Settings → Devices & services → EV Charger → Configure**. No YAML or external shutoff automation is needed.
 
@@ -64,9 +63,15 @@ Period filters use the viewing device's local timezone and session start date. M
 
 Administrators see all history and can open the normal Home Assistant menu. Allowed users see only their own charging history and save their own email through the **@** button.
 
-The optional restriction removes selected non-admin users' general Home Assistant group permissions, saves their previous groups and restores them when a user is removed from the allowed list, restrictions are disabled, or the integration is removed. Authorized charging uses the integration's own authenticated commands.
+The optional **kiosk mode** opens the charging page and hides navigation for selected non-admin users. It changes display only: **EV Charger does not remove users from groups or manage their Home Assistant permissions**. Administrators configure account groups and access in Home Assistant. Each charger command separately checks the allowed user list; neighbors receive only their own session history.
 
-A frontend navigation guard opens the charging page and hides normal navigation for restricted users. **This is not complete isolation from every Home Assistant API.** Use dedicated neighbor accounts and a separate portal if full API isolation is required. Administrators are never restricted.
+**Kiosk mode is not security isolation from other Home Assistant APIs.** Use dedicated neighbor accounts with permissions configured by the administrator. Use a separate portal if full isolation is required. Administrators are never put in kiosk mode.
+
+### Upgrading from 0.4.18 or earlier
+
+Older releases could remove all groups from selected users. On first setup after upgrading, saved groups are restored only for non-admin accounts that still have no groups. If the administrator already assigned groups, those memberships are preserved. The legacy group backup is then cleared. Check the neighbor accounts under **Settings → People → Users** and explicitly choose their access. Existing kiosk preferences, history, profiles and reservations remain stored.
+
+Disabling or removing the integration removes its sidebar panel, releases kiosk navigation and makes its WebSocket commands refuse requests. It does not change account groups or switch off a charging session on unload. Re-enable the integration to resume management.
 
 ## Email setup
 
@@ -95,7 +100,7 @@ Update through HACS, restart Home Assistant and reopen the panel. The panel disp
 
 ## Краткая инструкция на русском
 
-1. Добавьте репозиторий в **HACS → ⋮ → Пользовательские репозитории**, тип **Интеграция**.
+1. Найдите **EV Charger** в HACS и установите. Если поиск пока не находит интеграцию, добавьте адрес репозитория через **HACS → ⋮ → Пользовательские репозитории**, тип **Интеграция**.
 2. Установите, перезапустите HA и добавьте **EV Charger** в **Настройки → Устройства и службы**.
 3. Выберите выключатель, накопительный счётчик энергии, мощность, цену, пользователей и задержку отключения.
 4. Пользователь запускает зарядку под своим аккаунтом; история и email привязаны к нему.
@@ -103,7 +108,7 @@ Update through HACS, restart Home Assistant and reopen the panel. The panel disp
 6. В истории доступны день, неделя, месяц, год и всё время; внизу — сумма времени, энергии и стоимости.
 7. Администратор открывает настройки интеграции через **⚙** на верхней панели (далее **Настроить**). Кнопка **@** предназначена для почты пользователя. При включении станции извне появляется статус **«Используется другим приложением»**; внешний сеанс не отключается и не учитывается в расчётах.
 
-Ограничение пользователей скрывает навигацию и убирает общие права на сущности, но не обеспечивает полную изоляцию всех API Home Assistant.
+Киоск только скрывает навигацию и открывает страницу зарядки. Группы и права задаёт администратор HA. При обновлении старые сохранённые группы восстанавливаются только для аккаунтов, у которых группы до сих пор пустые; последующие изменения администратора сохраняются. Киоск не обеспечивает изоляцию от других API HA.
 
 ## Scheduled charging (0.4.16 and later)
 
@@ -116,3 +121,4 @@ Session time, energy and cost start at actual switch activation, excluding reser
 **Русский:** «Запланировать зарядку» резервирует станцию сразу. Владелец или администратор может изменить время, отменить бронь или начать сейчас. Расписание сохраняется после перезапуска HA. Отдельного таймера отмены при отсутствии нагрузки нет.
 
 **עברית:** תזמון טעינה שומר את המטען עבור המשתמש מיד. המשתמש או מנהל יכולים לשנות את השעה, לבטל או להתחיל עכשיו. ההזמנה נשמרת לאחר הפעלה מחדש. אין ביטול אוטומטי בזמן ההמתנה לצריכת החשמל הראשונה.
+

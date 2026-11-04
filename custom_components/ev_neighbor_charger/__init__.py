@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 
 from homeassistant.components import websocket_api
-from homeassistant.components.frontend import async_register_built_in_panel, add_extra_js_url
+from homeassistant.components.frontend import async_register_built_in_panel, async_remove_panel, add_extra_js_url
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event, async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -21,7 +21,7 @@ from homeassistant.core import Context
 
 from .const import (
     CONF_ENERGY, CONF_IDLE_SECONDS, CONF_IDLE_W, CONF_POWER, CONF_RATE,
-    CONF_SWITCH, CONF_USERS, CONF_READ_ONLY_USERS, DOMAIN, PANEL_ELEMENT, PANEL_PATH, STORAGE_KEY,
+    CONF_SWITCH, CONF_USERS, CONF_KIOSK_USERS, DOMAIN, PANEL_ELEMENT, PANEL_PATH, STORAGE_KEY,
     STORAGE_VERSION, VERSION,
 )
 
@@ -45,6 +45,14 @@ def _num(state, unit):
     return value * 1000 if source_unit == "kW" else value
 
 
+async def _restore_legacy_groups(hass, managed_users):
+    """Undo old restrictions once, without overwriting subsequent admin changes."""
+    for user_id, group_ids in managed_users.items():
+        user = await hass.auth.async_get_user(user_id)
+        if user and not user.is_admin and not user.groups and group_ids:
+            await hass.auth.async_update_user(user, group_ids=group_ids)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry):
     settings = _settings(entry)
     # Normalize the legacy setup title without changing the config entry ID.
@@ -52,32 +60,19 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         hass.config_entries.async_update_entry(entry, title="EV Charger")
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     stored = await store.async_load() or {"sessions": [], "active": None}
-    managed_users = stored.get("managed_users", {})
-    allowed_users = set(settings.get(CONF_USERS, []))
-    restrict_users = bool(settings.get(CONF_READ_ONLY_USERS, True))
-
-    # Restricted neighbors have no general entity permissions. Charging uses
-    # explicitly authorized integration commands. Preserve original groups.
-    for user_id in list(managed_users):
-        if user_id not in allowed_users or not restrict_users:
-            user = await hass.auth.async_get_user(user_id)
-            if user and not user.is_admin:
-                await hass.auth.async_update_user(user, group_ids=managed_users[user_id])
-            managed_users.pop(user_id, None)
-    if restrict_users:
-        for user_id in allowed_users:
-            user = await hass.auth.async_get_user(user_id)
-            if user is None or user.is_admin:
-                continue
-            if user_id not in managed_users:
-                managed_users[user_id] = [group.id for group in user.groups]
-            if user.groups:
-                await hass.auth.async_update_user(user, group_ids=[])
+    # Migration only: releases through 0.4.18 removed all groups. Restore
+    # the saved groups only for accounts that still have no memberships.
+    # Existing administrator changes take precedence. Never restrict groups again.
+    await _restore_legacy_groups(hass, stored.get("managed_users", {}))
+    managed_users = {}
 
     data = {"entry": entry, "store": store, "sessions": stored.get("sessions", []), "active": stored.get("active"), "reservation": stored.get("reservation"), "schedule_error": None, "timer": None, "closing": False, "managed_users": managed_users,
             "profiles": stored.get("profiles", {}), "outbox": stored.get("outbox", []), "monthly": stored.get("monthly", []), "mail_error": None, "mail_lock": asyncio.Lock(), "starting": False, "stopped": False}
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data[entry.entry_id] = data
+
+    def entry_loaded():
+        return not data["stopped"] and domain_data.get(entry.entry_id) is data
 
     async def persist():
         await store.async_save({key: data[key] for key in ("sessions", "active", "reservation", "managed_users", "profiles", "outbox", "monthly")})
@@ -149,7 +144,7 @@ async def async_setup_entry(hass: HomeAssistant, entry):
 
     async def turn_off_and_close(reason):
         active = data["active"]
-        if not active:
+        if not active or not entry_loaded():
             return
         switch_state = hass.states.get(settings[CONF_SWITCH])
         if switch_state and switch_state.state != "off":
@@ -160,7 +155,7 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         data["timer"] = None
         power_state = hass.states.get(settings[CONF_POWER])
         power = _num(power_state, "w") if power_state else None
-        if data["active"] and power is not None and power <= float(settings.get(CONF_IDLE_W, 100)):
+        if entry_loaded() and data["active"] and power is not None and power <= float(settings.get(CONF_IDLE_W, 100)):
             await turn_off_and_close("idle_timeout")
 
     @callback
@@ -241,6 +236,9 @@ async def async_setup_entry(hass: HomeAssistant, entry):
 
     @callback
     def authorized(connection, msg):
+        if not entry_loaded():
+            connection.send_error(msg["id"], "not_loaded", "EV Charger is not loaded")
+            return False
         user = connection.user
         if user and (user.is_admin or user.id in settings.get(CONF_USERS, [])):
             return True
@@ -252,9 +250,9 @@ async def async_setup_entry(hass: HomeAssistant, entry):
     async def ws_access(hass, connection, msg):
         user = connection.user
         connection.send_result(msg["id"], {
-            "restricted": bool(user and not user.is_admin and
+            "restricted": bool(entry_loaded() and user and not user.is_admin and
                 user.id in settings.get(CONF_USERS, []) and
-                settings.get(CONF_READ_ONLY_USERS, True)),
+                settings.get(CONF_KIOSK_USERS, True)),
             "path": f"/{PANEL_PATH}",
         })
 
@@ -301,6 +299,8 @@ async def async_setup_entry(hass: HomeAssistant, entry):
 
 
     async def start_session(user_id, name, scheduled=False):
+        if not entry_loaded():
+            raise ValueError("EV Charger is not loaded")
         switch_state = hass.states.get(settings[CONF_SWITCH])
         energy_state = hass.states.get(settings[CONF_ENERGY])
         if not switch_state or switch_state.state != "off" or not energy_state:
@@ -314,6 +314,8 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         data["reservation"] = None
         try:
             await persist()
+            if not entry_loaded():
+                raise ValueError("EV Charger is not loaded")
             await hass.services.async_call("switch", "turn_on", {"entity_id": settings[CONF_SWITCH]}, blocking=True, context=Context())
         except Exception:
             data["active"] = None
@@ -430,8 +432,7 @@ async def async_setup_entry(hass: HomeAssistant, entry):
     @websocket_api.async_response
     async def ws_profile(hass, connection, msg):
         user = connection.user
-        if not user or (not user.is_admin and user.id not in settings.get(CONF_USERS, [])):
-            connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "User not allowed")
+        if not authorized(connection, msg):
             return
         email = msg["email"].strip()
         if email and not valid_email(email):
@@ -511,16 +512,15 @@ async def async_unload_entry(hass: HomeAssistant, entry):
             unsub()
         if data.get("timer"):
             data["timer"]()
+    async_remove_panel(hass, PANEL_PATH)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry):
     """Restore original Home Assistant groups when the integration is removed."""
     stored = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load() or {}
-    for user_id, group_ids in stored.get("managed_users", {}).items():
-        user = await hass.auth.async_get_user(user_id)
-        if user and not user.is_admin:
-            await hass.auth.async_update_user(user, group_ids=group_ids)
+    await _restore_legacy_groups(hass, stored.get("managed_users", {}))
     stored["managed_users"] = {}
     await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_save(stored)
+
 

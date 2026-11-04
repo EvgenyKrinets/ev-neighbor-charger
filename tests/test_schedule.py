@@ -29,7 +29,7 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             return ok
         def timer(*args):
             self.timers.append(args);return lambda:None
-        self.ns={'data':self.data,'settings':{'switch':'switch','energy':'energy','power':'power','users':['one','two']},'hass':self.hass,'datetime':datetime,'timezone':timezone,'timedelta':timedelta,'persist':persist,'deliver':deliver,'authorized':authorized,'Context':lambda:None,'queue_mail':lambda *v:None,'_num':lambda s,u:float(s.state),'async_call_later':timer,'low_power_callback':lambda now:None,'CONF_SWITCH':'switch','CONF_ENERGY':'energy','CONF_POWER':'power','CONF_USERS':'users','CONF_RATE':'rate','CONF_IDLE_W':'idle','CONF_IDLE_SECONDS':'seconds'}
+        self.ns={'entry_loaded':lambda:not self.data['stopped'],'data':self.data,'settings':{'switch':'switch','energy':'energy','power':'power','users':['one','two']},'hass':self.hass,'datetime':datetime,'timezone':timezone,'timedelta':timedelta,'persist':persist,'deliver':deliver,'authorized':authorized,'Context':lambda:None,'queue_mail':lambda *v:None,'_num':lambda s,u:float(s.state),'async_call_later':timer,'low_power_callback':lambda now:None,'CONF_SWITCH':'switch','CONF_ENERGY':'energy','CONF_POWER':'power','CONF_USERS':'users','CONF_RATE':'rate','CONF_IDLE_W':'idle','CONF_IDLE_SECONDS':'seconds'}
         tree=ast.parse(SOURCE.read_text());setup=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='async_setup_entry')
         names=['start_session','ws_start','ws_schedule','ws_cancel_schedule','scheduled_tick','power_changed']
         functions=[n for n in setup.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
@@ -80,3 +80,4 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
         await self.ns['scheduled_tick']();self.assertFalse(self.calls)
     async def test_immediate_start_keeps_existing_idle_timer(self):
         await self.command('ws_start');self.assertEqual(len(self.timers),1)
+

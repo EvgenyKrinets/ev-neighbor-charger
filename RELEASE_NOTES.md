@@ -1,8 +1,11 @@
-# EV Charger 0.4.18
+# EV Charger 0.4.19
 
-- Add an administrator-only **⚙ integration settings** shortcut to the panel. Home Assistant configuration remains managed by its native **Configure** flow, while **@** still opens the individual email profile.
-- Recognize an externally switched-on charging station, show **In use by another application** in RU/EN/HE, and prevent overlapping starts without shutting down or billing the external charging session.
-- Keep reservation, scheduled charging, delayed power-detection behavior and existing low-power shutoff rules; never add the unwanted 30-minute pre-load timer.
-- Align display names with **EV Charger** without changing the stored domain, installation identity, history or users.
-- Refresh documentation and setup guidance, including the difference between Helpers and Integrations and safe migration from 0.4.16.
-- Regression tests for the administrator settings shortcut, external charger state and existing scheduling.
+Addresses HACS review #11898:
+
+- Remove automatic user group restriction. The legacy option now controls display-only kiosk navigation; user permissions remain administrator-managed.
+- One-time migration restores saved groups only for non-admin accounts still without groups, preserving subsequent administrator changes.
+- Correct permission explanations in English, Russian and Hebrew, and document migration and kiosk limitations.
+- Reject entry WebSocket commands after unload/removal, including old handlers after reload. Guard in-flight starts before switch activation.
+- Remove the sidebar panel on unload and release kiosk navigation when the entry is unavailable.
+- Lead installation instructions with HACS search, retaining custom repository setup as a fallback.
+- Preserve scheduled starts, accounting, external switch detection, email and the existing post-load end timer; no 30-minute waiting timer.

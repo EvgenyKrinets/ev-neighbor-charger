@@ -1,4 +1,4 @@
-// Navigation guard. Entity access is enforced separately by HA permissions.
+// Display-only navigation guard. Administrators manage all HA permissions.
 (() => {
  let connection,userId,restricted=false,target='/ev-neighbor-charger',pending=false,checked=0;
  const styles=new Map();
@@ -32,10 +32,11 @@
   try{
    const access=await expected.sendMessagePromise({type:'ev_neighbor_charger/access'});
    if(expected===connection&&uid===userId){restricted=access.restricted;target=access.path;checked=Date.now();guard(app);}
-  }catch{checked=0;}finally{pending=false;}
+  }catch{restricted=false;restore();checked=0;}finally{pending=false;}
  }
  window.addEventListener('popstate',tick);
  window.addEventListener('location-changed',()=>{if(location.pathname!==target)tick();});
  window.addEventListener('pageshow',tick);
  setInterval(tick,1000);tick();
 })();
+

@@ -11,7 +11,7 @@ from .mail_config import mail_settings, PRESETS
 
 from .const import (
     CONF_ENERGY, CONF_IDLE_SECONDS, CONF_IDLE_W, CONF_POWER, CONF_RATE,
-    CONF_SWITCH, CONF_USERS, CONF_READ_ONLY_USERS, DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_W, DEFAULT_RATE,
+    CONF_SWITCH, CONF_USERS, CONF_KIOSK_USERS, DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_W, DEFAULT_RATE,
     DOMAIN,
 )
 
@@ -77,7 +77,7 @@ class EVNeighborChargerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(CONF_POWER): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             vol.Required(CONF_RATE, default=DEFAULT_RATE): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=10, step=0.01, mode=selector.NumberSelectorMode.BOX)),
             vol.Required(CONF_USERS): users_selector,
-            vol.Required(CONF_READ_ONLY_USERS, default=True): selector.BooleanSelector(),
+            vol.Required(CONF_KIOSK_USERS, default=True): selector.BooleanSelector(),
             vol.Required(CONF_IDLE_W, default=DEFAULT_IDLE_W): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=2000, step=10, mode=selector.NumberSelectorMode.BOX)),
             vol.Required(CONF_IDLE_SECONDS, default=DEFAULT_IDLE_SECONDS): selector.NumberSelector(selector.NumberSelectorConfig(min=30, max=1800, step=10, mode=selector.NumberSelectorMode.BOX)),
         })
@@ -109,7 +109,7 @@ class EVNeighborChargerOptionsFlow(config_entries.OptionsFlow):
             vol.Required(CONF_POWER, default=data.get(CONF_POWER, "")): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             vol.Required(CONF_RATE, default=data.get(CONF_RATE, DEFAULT_RATE)): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=10, step=0.01, mode=selector.NumberSelectorMode.BOX)),
             vol.Required(CONF_USERS, default=data.get(CONF_USERS, [])): users_selector,
-            vol.Required(CONF_READ_ONLY_USERS, default=data.get(CONF_READ_ONLY_USERS, True)): selector.BooleanSelector(),
+            vol.Required(CONF_KIOSK_USERS, default=data.get(CONF_KIOSK_USERS, True)): selector.BooleanSelector(),
             vol.Required(CONF_IDLE_W, default=data.get(CONF_IDLE_W, DEFAULT_IDLE_W)): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=2000, step=10, mode=selector.NumberSelectorMode.BOX)),
             vol.Required(CONF_IDLE_SECONDS, default=data.get(CONF_IDLE_SECONDS, DEFAULT_IDLE_SECONDS)): selector.NumberSelector(selector.NumberSelectorConfig(min=30, max=1800, step=10, mode=selector.NumberSelectorMode.BOX)),
         })
@@ -204,3 +204,4 @@ class EVNeighborChargerOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_mail_test_result(self, user_input=None):
         return await self.async_step_mail_test(user_input)
+
