@@ -4,12 +4,13 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../custom_components/ev_neighbor_charger/panel.js'),'utf8');
 function setup(){
- let Panel;const timeouts=new Map();let id=0;
- const ctx={CustomEvent:class{constructor(type,options){this.type=type;Object.assign(this,options);}},HTMLElement:class{},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},window:{addEventListener(){},removeEventListener(){}},setTimeout:(f)=>{timeouts.set(++id,f);return id;},clearTimeout:i=>timeouts.delete(i),setInterval:()=>1,clearInterval(){},customElements:{get:()=>false,define:(n,c)=>Panel=c}};
+ let Panel;const timeouts=new Map();const preferences=new Map();let id=0;
+ const ctx={CustomEvent:class{constructor(type,options){this.type=type;Object.assign(this,options);}},HTMLElement:class{},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},window:{addEventListener(){},removeEventListener(){},localStorage:{getItem:k=>preferences.get(k),setItem:(k,v)=>preferences.set(k,v)}},setTimeout:(f)=>{timeouts.set(++id,f);return id;},clearTimeout:i=>timeouts.delete(i),setInterval:()=>1,clearInterval(){},customElements:{get:()=>false,define:(n,c)=>Panel=c}};
  vm.runInNewContext(source,ctx);
  const p=new Panel();p.isConnected=true;p._hass={language:'ru',states:{},connection:{}};
  const nodes={'#live':{},'#message':{}};p.querySelector=k=>nodes[k]||null;p._render=()=>p._renderStats();
- return {p,nodes,timeouts};
+ const history=vm.runInNewContext("({evCalendar,evPeriod,evHistoryRows,evHistoryBuckets,evHistoryCsv})",ctx);
+ return {p,nodes,timeouts,history};
 }
 const reading=(power=1234)=>({power_w:power,energy_kwh:12,active:{start:'now',start_kwh:10,rate:.65,name:'Neighbor'},owner:'Neighbor',busy:true,entities:{energy:'sensor.energy',power:'sensor.power'}});
 test('server readings override stale frontend cache, and null energy is not zero',()=>{
@@ -72,27 +73,11 @@ test('phase updates appear even when only live readings change',()=>{
  p._accept({...reading(0),charge_phase:'finishing'});assert.equal(nodes['#charge-status'].textContent,'Окончание зарядки');
  p._accept({...reading(5000),charge_phase:'charging'});assert.equal(nodes['#charge-status'].textContent,'Идёт зарядка');
 });
-test('history date and name filters combine and include midnight boundary',()=>{
- const {p}=setup();const now=new Date(2026,9,12,12);
- p._data={sessions:[{name:'Anna',start:new Date(2026,9,12,0).toISOString()},{name:'Boris',start:new Date(2026,9,11,12).toISOString()},{name:'Anna',start:new Date(2026,9,5,12).toISOString()},{name:'Anna',start:new Date(2026,8,30,12).toISOString()}]};
- p._historyPeriod='day';assert.equal(p._filteredSessions(now).length,1);
- p._historyPeriod='week';assert.equal(p._filteredSessions(now).length,2);
- p._historyPeriod='month';assert.equal(p._filteredSessions(now).length,3);
- p._historyName='ANNA';assert.equal(p._filteredSessions(now).length,2);
- p._historyPeriod='all';assert.equal(p._filteredSessions(now).length,3);
-});
+
 test('menu is admin only and email icon is @',()=>{
  const {p}=setup();delete p._render;p.querySelector=()=>({});p._data={...reading(),is_admin:true,can_start:true};p._render();
  assert.match(p.innerHTML,/id="ha-menu"/);assert.match(p.innerHTML,/>@<\/button>/);
  p._data.is_admin=false;p._render();assert.doesNotMatch(p.innerHTML,/id="ha-menu"/);
-});
-test('history footer sums only filtered sessions and clears when no matches',()=>{
- const {p,nodes}=setup();nodes['#history-rows']={};nodes['#history-total']={};
- p._data={is_admin:true,sessions:[{name:'Anna',start:'2026-10-01T10:00:00Z',end:'2026-10-01T11:30:00Z',energy_kwh:10.5,cost:6.83},{name:'Anna',start:'2026-10-02T10:00:00Z',end:'2026-10-02T10:30:00Z',energy_kwh:2.25,cost:1.46},{name:'Boris',start:'2026-10-03T10:00:00Z',end:'2026-10-03T11:00:00Z',energy_kwh:100,cost:65}]};
- p._historyName='anna';p._renderHistory();
- assert.match(nodes['#history-total'].innerHTML,/colspan="3"/);assert.match(nodes['#history-total'].innerHTML,/>120.0</);assert.match(nodes['#history-total'].innerHTML,/>12.750</);assert.match(nodes['#history-total'].innerHTML,/₪8.29/);
- p._historyName='missing';p._renderHistory();assert.match(nodes['#history-total'].innerHTML,/₪0.00/);
- p._data.is_admin=false;p._renderHistory();assert.match(nodes['#history-total'].innerHTML,/colspan="2"/);
 });
 
 test('desktop menu requests open while narrow screen preserves toggle',()=>{
@@ -101,12 +86,7 @@ test('desktop menu requests open while narrow screen preserves toggle',()=>{
  p.narrow=true;p._toggleMenu();assert.equal(events[1].detail,undefined);
  p._data.is_admin=false;p._toggleMenu();assert.equal(events.length,2);
 });
-test('current year filter includes January boundary and works with name totals',()=>{
- const {p,nodes}=setup();nodes['#history-rows']={};nodes['#history-total']={};
- p._data={sessions:[{name:'Anna',start:new Date(2026,0,1).toISOString(),end:new Date(2026,0,1,1).toISOString(),energy_kwh:5,cost:3},{name:'Anna',start:new Date(2025,11,31).toISOString(),end:new Date(2025,11,31,1).toISOString(),energy_kwh:100,cost:60},{name:'Boris',start:new Date(2026,1,1).toISOString(),end:new Date(2026,1,1,1).toISOString(),energy_kwh:8,cost:5}]};
- p._historyPeriod='year';assert.equal(p._filteredSessions(new Date(2026,9,13)).length,2);
- p._historyName='anna';p._renderHistory();assert.match(nodes['#history-total'].innerHTML,/>5.000</);assert.match(nodes['#history-total'].innerHTML,/₪3.00/);
-});
+
 test('scheduled state shows reservation and owner controls only to owner/admin',()=>{
  const {p}=setup();delete p._render;p.querySelector=()=>({});
  p._data={...reading(),active:null,charge_phase:'scheduled',reservation:{user_id:'one',name:'Neighbor',start_at:'2026-10-19T20:00:00Z'},can_manage_reservation:true};p._render();
@@ -136,4 +116,165 @@ test('external charging label is live and start is unavailable',()=>{
  p._data={...reading(),active:null,owner:null,busy:true,external_control:true,charge_phase:'external'};
  p._render();assert.match(p.innerHTML,/Используется другим приложением/);
  assert.doesNotMatch(p.innerHTML,/id="start"/);
+});
+
+function session(user_id,start,end,energy_kwh,cost,reading={}){
+ return {user_id,name:user_id,start,end,energy_kwh,cost,...reading};
+}
+const millis=Date.parse;
+
+test('calendar ranges and both DST transitions use Home Assistant time',()=>{
+ const {history:{evCalendar,evPeriod}}=setup();
+ const jerusalem=evCalendar('Asia/Jerusalem');
+ const spring=evPeriod('day',millis('2026-03-27T12:00Z'),jerusalem);
+ const fall=evPeriod('day',millis('2026-10-25T12:00Z'),jerusalem);
+ assert.equal((spring[1]-spring[0])/3600000,23);
+ assert.equal(jerusalem.candidates('2026-03-27T02:30').length,0);
+ assert.equal((fall[1]-fall[0])/3600000,25);
+ assert.deepEqual(Array.from(jerusalem.candidates('2026-10-25T01:30')),[
+  millis('2026-10-24T22:30Z'),millis('2026-10-24T23:30Z')
+ ]);
+ assert.equal(evPeriod('week',millis('2026-02-01T22:30Z'),jerusalem)[0],millis('2026-01-26T22:00Z'));
+ assert.equal(evPeriod('month',millis('2026-02-01T22:30Z'),jerusalem)[0],millis('2026-01-31T22:00Z'));
+ assert.equal(evPeriod('year',millis('2025-12-31T22:30Z'),jerusalem)[0],millis('2025-12-31T22:00Z'));
+});
+
+test('half-open boundaries omit touching sessions and measure both edges of a midnight crossing',()=>{
+ const {history:{evCalendar,evHistoryRows,evHistoryBuckets,evHistoryCsv}}=setup();
+ const range=['2026-10-01T20:30Z','2026-10-01T22:00Z'].map(millis);
+ const both=session('Anna','2026-10-01T20:00Z','2026-10-01T23:00Z',9,6.30,{rate:0.7});
+ const before=session('Anna','2026-10-01T20:00Z','2026-10-01T20:30Z',90,63);
+ const after=session('Anna','2026-10-01T22:00Z','2026-10-01T23:00Z',90,63);
+ const rows=evHistoryRows([both,before,after],null,{},range,range[1]);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].seconds,5400);
+ assert.equal(rows[0].milliKwh,4500);
+ assert.equal(rows[0].cents,315);
+ assert.equal(rows[0].estimated,true);
+ const chart=evHistoryBuckets(rows,range,evCalendar('Asia/Jerusalem'));
+ assert.equal(chart.group,'day');
+ assert.deepEqual(Array.from(chart.buckets,b=>b.milliKwh),[1500,3000]);
+ assert.ok(chart.buckets.every(b=>b.estimated));
+ const csv=evHistoryCsv(rows,true,'Asia/Jerusalem');
+ assert.match(csv,/"Anna","5400","4.500","3.15","completed","≈"/);
+ assert.match(csv,/"2026-10-01T20:00:00.000Z","2026-10-01T23:00:00.000Z"/);
+ assert.doesNotMatch(evHistoryCsv(rows,false,'Asia/Jerusalem'),/"user"|Anna/);
+});
+
+test('meter readings take precedence over elapsed time, and full history retains stored prices',()=>{
+ const {history:{evHistoryRows}}=setup();
+ const row=session('Anna','2026-10-01T10:00Z','2026-10-01T14:00Z',10,6.49,{rate:0.65,start_kwh:20});
+ const samples={ [row.start]:[['2026-10-01T11:00Z',22],['2026-10-01T12:00Z',29]] };
+ const exact=evHistoryRows([row],null,samples,['2026-10-01T11:00Z','2026-10-01T12:00Z'].map(millis))[0];
+ assert.equal(exact.milliKwh,7000);
+ assert.equal(exact.cents,455);
+ assert.equal(exact.estimated,false);
+ const interpolation=evHistoryRows([row],null,samples,['2026-10-01T11:30Z','2026-10-01T12:00Z'].map(millis))[0];
+ assert.equal(interpolation.milliKwh,3500);
+ assert.equal(interpolation.estimated,true);
+ const full=evHistoryRows([row],null,samples,[millis(row.start),millis(row.end)])[0];
+ assert.equal(full.cents,649);
+ assert.equal(full.estimated,false);
+});
+
+test('active session includes elapsed duration but stops allocating energy at the latest reading',()=>{
+ const {history:{evHistoryRows,evHistoryCsv}}=setup();
+ const active={user_id:'Anna',name:'Anna',start:'2026-10-01T20:00Z',start_kwh:10,rate:0.65,
+  last_meter_reading:['2026-10-01T21:00Z',19]};
+ const range=['2026-10-01T20:30Z','2026-10-01T22:00Z'].map(millis);
+ const now=millis('2026-10-01T21:30Z');
+ const [row]=evHistoryRows([],active,{},range,now);
+ assert.equal(row.running,true);
+ assert.equal(row.seconds,3600);
+ assert.equal(row.milliKwh,4500);
+ assert.equal(row.estimated,true);
+ assert.match(evHistoryCsv([row],false,'UTC'),/"2026-10-01T20:00:00.000Z","","3600","4.500","2.92","active","≈"/);
+ const [afterReading]=evHistoryRows([],active,{},[millis('2026-10-01T21:05Z'),range[1]],now);
+ assert.equal(afterReading.milliKwh,0);
+ assert.equal(afterReading.seconds,1500);
+});
+
+test('chart preserves totals across adjacent periods and exposes the repeated hour',()=>{
+ const {history:{evCalendar,evHistoryRows,evHistoryBuckets,evPeriod}}=setup();
+ const calendar=evCalendar('Asia/Jerusalem');
+ const range=evPeriod('day',millis('2026-10-25T12:00Z'),calendar);
+ const row=session('Anna','2026-10-24T22:00Z','2026-10-25T00:00Z',0.001,0.01);
+ const split=millis('2026-10-24T23:00Z');
+ const [first]=evHistoryRows([row],null,{},[range[0],split]);
+ const [second]=evHistoryRows([row],null,{},[split,range[1]]);
+ assert.equal(first.milliKwh+second.milliKwh,1);
+ assert.equal(first.cents+second.cents,1);
+ const chart=evHistoryBuckets(evHistoryRows([row],null,{},range),range,calendar);
+ assert.equal(chart.group,'hour');
+ assert.equal(chart.buckets.length,25);
+ assert.equal(chart.buckets.filter(bucket=>calendar.wall(bucket.time).slice(11,16)==='01:00').length,2);
+ assert.equal(chart.buckets.reduce((sum,bucket)=>sum+bucket.milliKwh,0),1);
+});
+
+test('admin filters by exact user in list and export, regular users have no selector or name column',()=>{
+ const {p,nodes}=setup();
+ Object.assign(nodes,{'#history-results':{},'#history-rows':{},'#history-totals':{},'#history-export':{}});
+ p._historyRange=()=>['2026-10-01T00:00Z','2026-10-02T00:00Z'].map(millis);
+ p._historyCalendar();
+ p._data={is_admin:true,sessions:[
+  session('anna-id','2026-10-01T10:00Z','2026-10-01T11:00Z',5,3,{name:'Same name'}),
+  session('other-id','2026-10-01T11:00Z','2026-10-01T12:00Z',100,63,{name:'Same name'})
+ ]};
+ p._historyUser='anna-id';
+ p._renderHistory();
+ assert.equal(p._historyResults().rows.length,1);
+ assert.match(nodes['#history-totals'].innerHTML,/5.000 kWh/);
+ let exported;
+ p._downloadHistory=(rows,admin)=>{exported={rows,admin};};
+ nodes['#history-export'].onclick();
+ assert.equal(exported.rows[0].session.user_id,'anna-id');
+ assert.equal(exported.admin,true);
+ p._data={is_admin:false,sessions:[p._data.sessions[0]]};
+ p._renderHistory();
+ assert.doesNotMatch(p._historyControls(),/history-user/);
+ assert.doesNotMatch(nodes['#history-rows'].innerHTML,/Same name/);
+ nodes['#history-export'].onclick();
+ assert.equal(exported.admin,false);
+ p._data.sessions=[];
+ p._renderHistory();
+ assert.match(nodes['#history-rows'].innerHTML,/За этот период зарядок нет/);
+ assert.match(p._historyControls(),/Свой период/);
+});
+
+test('the selected custom period is restored separately for each HA account',()=>{
+ const {p}=setup();
+ p._hass.config={time_zone:'Asia/Jerusalem'};
+ p._hass.user={id:'one'};
+ p._loadHistoryPreference();
+ p._historyPeriod='custom';
+ p._historyCustom=[{wall:'2026-10-25T01:30',fold:0},{wall:'2026-10-25T01:30',fold:1}];
+ p._saveHistoryPreference();
+ p._hass.user={id:'two'};
+ p._loadHistoryPreference();
+ assert.equal(p._historyPeriod,'week');
+ p._hass.user={id:'one'};
+ p._loadHistoryPreference();
+ assert.equal(p._historyPeriod,'custom');
+ const [start,end]=p._historyRange();
+ assert.equal(end-start,3600000);
+});
+
+test('year chart groups by calendar month and active history refreshes against new readings',()=>{
+ const {p,history:{evHistoryBuckets}}=setup();
+ p._hass.config={time_zone:'Asia/Jerusalem'};
+ p._historyPeriod='year';
+ const now=millis('2026-10-06T10:00Z');
+ p._data={sessions:[session('Anna','2026-01-01T01:00Z','2026-01-01T02:00Z',6,4)],
+  active:{user_id:'Anna',start:'2026-10-06T09:00Z',start_kwh:21,rate:0.65,
+   last_meter_reading:['2026-10-06T09:30Z',22]},
+  energy_updated:'2026-10-06T09:59Z',energy_kwh:24};
+ const {rows,range}=p._historyResults(now);
+ const chart=evHistoryBuckets(rows,range,p._historyCalendar());
+ assert.equal(chart.group,'month');
+ assert.equal(chart.buckets.length,12);
+ assert.equal(chart.buckets[0].milliKwh,6000);
+ assert.equal(chart.buckets[9].milliKwh,3000);
+ assert.equal(rows[0].milliKwh,3000);
+ p._data.energy_kwh=null;
+ assert.equal(p._historyResults(now).rows[0].milliKwh,1000);
 });

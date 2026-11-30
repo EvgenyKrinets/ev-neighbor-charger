@@ -158,7 +158,14 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         energy_state = hass.states.get(settings[CONF_ENERGY])
         end_energy = _num(energy_state, "kwh") if energy_state else None
         used = max(0, end_energy - active["start_kwh"]) if end_energy is not None else 0
-        record = {**active, "end": now.isoformat(), "end_kwh": end_energy, "energy_kwh": round(used, 3), "cost": round(used * float(active.get("rate", settings.get(CONF_RATE, 0))), 2), "reason": reason}
+        # Close with the last in-session reading as well as any periodic samples.
+        # Billing continues to use the original start/end meter calculation.
+        readings = list(active.get("meter_samples", []))
+        latest = active.get("last_meter_reading")
+        if latest and (not readings or latest[0] > readings[-1][0]):
+            readings.append(latest)
+        record = {**active, "meter_samples": readings, "end": now.isoformat(), "end_kwh": end_energy, "energy_kwh": round(used, 3), "cost": round(used * float(active.get("rate", settings.get(CONF_RATE, 0))), 2), "reason": reason}
+        record.pop("last_meter_reading", None)
         data["sessions"].append(record)
         queue_mail("end", record)
         data["active"] = None
@@ -211,8 +218,32 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         if data["active"] and old and new and old.state != "off" and new.state == "off":
             hass.async_create_task(close_session("switch_off"))
 
+    @callback
+    def energy_changed(event):
+        active = data["active"]
+        state = event.data.get("new_state")
+        if not active or not state:
+            return
+        value = _num(state, "kwh")
+        if value is None:
+            return
+        measured = state.last_updated
+        if measured <= datetime.fromisoformat(active["start"]):
+            return
+        latest = active.get("last_meter_reading")
+        stamp = measured.isoformat()
+        if latest and stamp <= latest[0]:
+            return
+        reading = [stamp, value]
+        active["last_meter_reading"] = reading
+        samples = active.setdefault("meter_samples", [])
+        if not samples or measured - datetime.fromisoformat(samples[-1][0]) >= timedelta(minutes=1):
+            samples.append(reading)
+            hass.async_create_task(persist())
+
     data["unsubs"] = [
         async_track_state_change_event(hass, [settings[CONF_POWER]], power_changed),
+        async_track_state_change_event(hass, [settings[CONF_ENERGY]], energy_changed),
         async_track_state_change_event(hass, [settings[CONF_SWITCH]], switch_changed),
     ]
     # A restored session is ours only while the actual switch remains on.
@@ -259,7 +290,16 @@ async def async_setup_entry(hass: HomeAssistant, entry):
                 phase = "charging"
             else:
                 phase = "finishing" if session.get("has_load") else "preparing"
-        return {"active": active, "sessions": list(reversed(visible)), "totals": totals, "charge_phase": phase, "power_w": current_power, "power_updated": power_state.last_updated.isoformat() if power_state else None, "energy_updated": energy_state.last_updated.isoformat() if energy_state else None, "energy_kwh": current_energy, "reservation": reservation, "schedule_error": data.get("schedule_error") if is_admin or (reservation and user and reservation["user_id"] == user.id) else None, "can_manage_reservation": bool(reservation and user and (is_admin or reservation["user_id"] == user.id)), "busy": bool(data["active"] or reservation or external_control), "external_control": external_control, "owner": (data["active"] or reservation or {}).get("name"), "is_admin": is_admin, "config_entry_id": entry.entry_id if is_admin else None, "can_start": can_start, "rate": float(settings.get(CONF_RATE, 0)), "version": VERSION, "suggested_email": suggested_email(user), "profile": data["profiles"].get(user.id, {}) if user else {}, "entities": {"power": settings[CONF_POWER], "energy": settings[CONF_ENERGY]}, "email_enabled": bool(settings.get("smtp_enabled")), "mail_error": data["mail_error"] if is_admin else None}
+        # Completed readings are requested once per interval, rather than
+        # included in every live power/energy update.
+        history = [
+            {
+                **{key: value for key, value in session.items() if key != "meter_samples"},
+                "has_meter_samples": bool(session.get("meter_samples")),
+            }
+            for session in reversed(visible)
+        ]
+        return {"active": active, "sessions": history, "totals": totals, "charge_phase": phase, "power_w": current_power, "power_updated": power_state.last_updated.isoformat() if power_state else None, "energy_updated": energy_state.last_updated.isoformat() if energy_state else None, "energy_kwh": current_energy, "reservation": reservation, "schedule_error": data.get("schedule_error") if is_admin or (reservation and user and reservation["user_id"] == user.id) else None, "can_manage_reservation": bool(reservation and user and (is_admin or reservation["user_id"] == user.id)), "busy": bool(data["active"] or reservation or external_control), "external_control": external_control, "owner": (data["active"] or reservation or {}).get("name"), "is_admin": is_admin, "config_entry_id": entry.entry_id if is_admin else None, "can_start": can_start, "rate": float(settings.get(CONF_RATE, 0)), "version": VERSION, "suggested_email": suggested_email(user), "profile": data["profiles"].get(user.id, {}) if user else {}, "entities": {"power": settings[CONF_POWER], "energy": settings[CONF_ENERGY]}, "email_enabled": bool(settings.get("smtp_enabled")), "mail_error": data["mail_error"] if is_admin else None}
 
     @callback
     def authorized(connection, msg):
@@ -290,6 +330,33 @@ async def async_setup_entry(hass: HomeAssistant, entry):
     async def ws_get(hass, connection, msg):
         if authorized(connection, msg):
             connection.send_result(msg["id"], snapshot(connection.user))
+
+    @websocket_api.websocket_command({
+        "type": f"{DOMAIN}/history_meter",
+        vol.Required("start"): str,
+        vol.Required("end"): str,
+    })
+    @websocket_api.async_response
+    async def ws_history_meter(hass, connection, msg):
+        if not authorized(connection, msg):
+            return
+        try:
+            start = datetime.fromisoformat(msg["start"])
+            end = datetime.fromisoformat(msg["end"])
+            if start.tzinfo is None or end.tzinfo is None or end <= start:
+                raise ValueError
+        except ValueError:
+            connection.send_error(msg["id"], "invalid_period", "Invalid history period")
+            return
+        user = connection.user
+        readings = {}
+        for session in reversed(data["sessions"]):
+            if not user.is_admin and session.get("user_id") != user.id:
+                continue
+            samples = session.get("meter_samples")
+            if samples and datetime.fromisoformat(session["start"]) < end and datetime.fromisoformat(session["end"]) > start:
+                readings[session["start"]] = samples
+        connection.send_result(msg["id"], readings)
 
     @websocket_api.websocket_command({"type": f"{DOMAIN}/subscribe"})
     @callback
@@ -476,6 +543,7 @@ async def async_setup_entry(hass: HomeAssistant, entry):
 
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_get)
+    websocket_api.async_register_command(hass, ws_history_meter)
     websocket_api.async_register_command(hass, ws_start)
 
     if not domain_data.get("_kiosk_registered"):
