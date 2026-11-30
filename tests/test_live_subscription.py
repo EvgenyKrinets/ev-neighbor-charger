@@ -78,3 +78,46 @@ class SubscriptionTests(unittest.TestCase):
         self.assertFalse(available['busy'])
         self.assertEqual(available['charge_phase'], 'available')
         user.is_admin=True;self.assertEqual(len(ns['snapshot'](user)['sessions']),151)
+
+    def test_energy_sampling_keeps_latest_reading_without_writing_every_change(self):
+        from datetime import datetime, timedelta
+
+        setup = next(node for node in ast.parse(SOURCE.read_text()).body
+                     if isinstance(node, ast.AsyncFunctionDef) and node.name == 'async_setup_entry')
+        command = next(node for node in setup.body if isinstance(node, ast.FunctionDef)
+                       and node.name == 'energy_changed')
+        command.decorator_list = []
+        start = datetime.fromisoformat('2026-11-30T01:00:00+00:00')
+        active = {'start': start.isoformat()}
+        saves = []
+
+        async def persist():
+            pass
+
+        def schedule(coroutine):
+            saves.append(True)
+            coroutine.close()
+
+        namespace = {
+            'data': {'active': active}, 'datetime': datetime, 'timedelta': timedelta,
+            'hass': SimpleNamespace(async_create_task=schedule), 'persist': persist,
+            '_num': lambda state, unit: state.value,
+        }
+        exec(compile(ast.Module(body=[command], type_ignores=[]), str(SOURCE), 'exec'), namespace)
+
+        def change(seconds, value):
+            stamp = start + timedelta(seconds=seconds)
+            namespace['energy_changed'](SimpleNamespace(
+                data={'new_state': SimpleNamespace(value=value, last_updated=stamp)}
+            ))
+
+        change(-1, 5)
+        change(1, 11)
+        change(20, 12)
+        change(21, None)
+        change(10, 11.5)
+        self.assertEqual(len(saves), 1)
+        self.assertEqual(active['last_meter_reading'][1], 12)
+        change(61, 13)
+        self.assertEqual(len(saves), 2)
+        self.assertEqual([reading[1] for reading in active['meter_samples']], [11, 13])

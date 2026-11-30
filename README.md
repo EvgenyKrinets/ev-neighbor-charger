@@ -17,7 +17,9 @@ Share one EV charger through Home Assistant. The Home Assistant domain remains `
 - One charger with a switch, cumulative energy meter (Wh/kWh) and power sensor (W/kW).
 - UI configuration, tariff in ILS, selected Home Assistant users and automatic shutoff.
 - Live power, session energy and cost, with preparing / charging / finishing states.
-- History for today, last 7 calendar days, this month, this year or all time; admin name search and filtered duration, energy and cost totals.
+- Mobile charging history with calendar presets and a custom date-and-time range in the Home Assistant time zone. The panel remembers the last selection per account on the device.
+- History totals, energy chart, session cards and manual CSV use the same period and user filter. Administrators can filter by neighbor. Each neighbor can see and export their own sessions.
+- The history includes sessions that overlap the period. Partial energy and cost use meter readings when available. The `≈` symbol marks estimates based on elapsed time.
 - English, Russian and Hebrew, including right-to-left layout.
 - Optional email for session start/end and monthly per-user reports with CSV attachments.
 - SMTP presets for Gmail, Yahoo, iCloud, Brevo and Mailjet, plus custom SMTP. Test sending from integration settings.
@@ -117,8 +119,9 @@ Update through HACS, restart Home Assistant and reopen the panel. The panel disp
 3. Выберите выключатель, накопительный счётчик энергии, мощность, цену, пользователей и задержку отключения.
 4. Пользователь запускает зарядку под своим аккаунтом; история и email привязаны к нему.
 5. Кнопка **@** открывает почту пользователя. SMTP и тест отправки находятся в настройках интеграции.
-6. В истории доступны день, неделя, месяц, год и всё время; внизу — сумма времени, энергии и стоимости.
-7. Администратор открывает настройки интеграции через **⚙** на верхней панели (далее **Настроить**). Кнопка **@** предназначена для почты пользователя. При включении станции извне появляется статус **«Используется другим приложением»**; внешний сеанс не отключается и не учитывается в расчётах.
+6. В истории доступны «Сегодня», «7 дней», «Месяц», «Год» и «Свой период». В своём периоде укажите дату и время начала и конца по часовому поясу Home Assistant.
+7. Итоги, график, карточки и ручной CSV используют текущие фильтры. Для пересекающих границу сессий учитывается только часть внутри периода. Значок `≈` обозначает оценку.
+8. Администратор открывает настройки интеграции через **⚙** на верхней панели (далее **Настроить**). Кнопка **@** предназначена для почты пользователя. При включении станции извне появляется статус **«Используется другим приложением»**; внешний сеанс не отключается и не учитывается в расчётах.
 
 Киоск только скрывает навигацию и открывает страницу зарядки. Группы и права задаёт администратор HA. При обновлении старые сохранённые группы восстанавливаются только для аккаунтов, у которых группы до сих пор пустые; последующие изменения администратора сохраняются. Киоск не обеспечивает изоляцию от других API HA.
 
