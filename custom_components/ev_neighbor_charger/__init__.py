@@ -7,6 +7,7 @@ import voluptuous as vol
 from homeassistant.util import dt as dt_util
 from .reporting import valid_email, send_mail
 from .profile import suggested_email
+from .external_idle import ExternalIdle
 import logging
 from pathlib import Path
 
@@ -77,6 +78,22 @@ async def _release_group_restrictions(hass, data):
     stored["managed_users"] = {}
     await data["store"].async_save(stored)
     data["managed_users"] = {}
+
+
+def _voice_module():
+    from . import voice
+    return voice
+
+
+async def _optional_voice(hass, data, **hooks):
+    """Never require conversation, a voice pipeline, or an AI provider."""
+    if "conversation" not in hass.config.components:
+        return
+    try:
+        voice = await hass.async_add_executor_job(_voice_module)
+        data["unsubs"].append(voice.register(hass, data, **hooks))
+    except Exception:
+        _LOGGER.warning("Optional Assist tools unavailable. EV panel remains active", exc_info=True)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry):
@@ -241,11 +258,34 @@ async def async_setup_entry(hass: HomeAssistant, entry):
             samples.append(reading)
             hass.async_create_task(persist())
 
+    def external_idle():
+        if not entry_loaded() or data["active"] or data["starting"] or data["closing"]:
+            return False
+        switch = hass.states.get(settings[CONF_SWITCH])
+        state = hass.states.get(settings[CONF_POWER])
+        power = _num(state, "w") if state else None
+        return bool(switch and switch.state == "on" and power is not None
+                    and power <= float(settings.get(CONF_IDLE_W, 100)))
+
+    async def external_off():
+        await hass.services.async_call("switch", "turn_off", {"entity_id": settings[CONF_SWITCH]},
+                                       blocking=True, context=Context())
+
+    external = ExternalIdle(external_idle, lambda delay, fn: async_call_later(hass, delay, fn),
+                            int(settings.get(CONF_IDLE_SECONDS, 120)), external_off)
+
+    @callback
+    def external_changed(event):
+        external.refresh()
+
     data["unsubs"] = [
+        external.unload,
+        async_track_state_change_event(hass, [settings[CONF_SWITCH], settings[CONF_POWER]], external_changed),
         async_track_state_change_event(hass, [settings[CONF_POWER]], power_changed),
         async_track_state_change_event(hass, [settings[CONF_ENERGY]], energy_changed),
         async_track_state_change_event(hass, [settings[CONF_SWITCH]], switch_changed),
     ]
+    external.refresh()
     # A restored session is ours only while the actual switch remains on.
     # Do not mistake unknown/unavailable states for an external start.
     restored_switch = hass.states.get(settings[CONF_SWITCH])
@@ -597,6 +637,10 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         except Exception:
             await async_unload_entry(hass, entry)
             raise
+    await _optional_voice(
+        hass, data, settings=settings, loaded=entry_loaded, start=start_session,
+        persist=persist, close=close_session, number=_num,
+    )
     return True
 
 

@@ -1,4 +1,4 @@
-VERSION = "0.4.21"
+VERSION = "0.5.0"
 DOMAIN = "ev_neighbor_charger"
 PLATFORMS = []
 CONF_SWITCH = "switch_entity"
