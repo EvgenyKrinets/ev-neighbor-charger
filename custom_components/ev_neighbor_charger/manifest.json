@@ -16,6 +16,6 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/EvgenyKrinets/ev-neighbor-charger/issues",
   "requirements": [],
-  "version": "0.5.0"
+  "version": "0.5.1"
 }
 

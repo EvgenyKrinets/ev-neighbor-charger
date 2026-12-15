@@ -15,6 +15,13 @@ from .const import (
     DOMAIN,
 )
 
+def _currency_selector():
+    codes = "ILS USD EUR GBP AED AUD BRL CAD CHF CNY CZK DKK EGP GEL HKD HUF INR JPY KZT MXN NOK NZD PLN RON RUB SAR SEK SGD THB TRY UAH ZAR"
+    return selector.SelectSelector(selector.SelectSelectorConfig(
+        options=codes.split(), mode=selector.SelectSelectorMode.DROPDOWN,
+    ))
+
+
 async def _allowed_users_selector(hass):
     users = await hass.auth.async_get_users()
     options = [
@@ -75,7 +82,8 @@ class EVNeighborChargerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(CONF_SWITCH): selector.EntitySelector(selector.EntitySelectorConfig(domain="switch")),
             vol.Required(CONF_ENERGY): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             vol.Required(CONF_POWER): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
-            vol.Required(CONF_RATE, default=DEFAULT_RATE): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=10, step=0.01, mode=selector.NumberSelectorMode.BOX)),
+            vol.Required("currency", default="ILS"): _currency_selector(),
+            vol.Required(CONF_RATE, default=DEFAULT_RATE): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=100000, step=0.01, mode=selector.NumberSelectorMode.BOX)),
             vol.Required(CONF_USERS): users_selector,
             vol.Required(CONF_KIOSK_USERS, default=True): selector.BooleanSelector(),
             vol.Required(CONF_MANAGE_USER_GROUPS, default=False): selector.BooleanSelector(),
@@ -108,7 +116,8 @@ class EVNeighborChargerOptionsFlow(config_entries.OptionsFlow):
             vol.Required(CONF_SWITCH, default=data.get(CONF_SWITCH, "")): selector.EntitySelector(selector.EntitySelectorConfig(domain="switch")),
             vol.Required(CONF_ENERGY, default=data.get(CONF_ENERGY, "")): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             vol.Required(CONF_POWER, default=data.get(CONF_POWER, "")): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
-            vol.Required(CONF_RATE, default=data.get(CONF_RATE, DEFAULT_RATE)): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=10, step=0.01, mode=selector.NumberSelectorMode.BOX)),
+            vol.Required("currency", default=data.get("currency", "ILS")): _currency_selector(),
+            vol.Required(CONF_RATE, default=data.get(CONF_RATE, DEFAULT_RATE)): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=100000, step=0.01, mode=selector.NumberSelectorMode.BOX)),
             vol.Required(CONF_USERS, default=data.get(CONF_USERS, [])): users_selector,
             vol.Required(CONF_KIOSK_USERS, default=data.get(CONF_KIOSK_USERS, True)): selector.BooleanSelector(),
             vol.Required(CONF_MANAGE_USER_GROUPS, default=data.get(CONF_MANAGE_USER_GROUPS, False)): selector.BooleanSelector(),

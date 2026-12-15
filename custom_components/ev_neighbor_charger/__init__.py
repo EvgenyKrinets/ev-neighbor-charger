@@ -315,7 +315,12 @@ async def async_setup_entry(hass: HomeAssistant, entry):
         energy_state = hass.states.get(settings[CONF_ENERGY])
         current_power = _num(power_state, "w") if power_state else None
         current_energy = _num(energy_state, "kwh") if energy_state else None
-        totals = {"kwh": round(sum(s.get("energy_kwh", 0) for s in visible), 3), "cost": round(sum(s.get("cost", 0) for s in visible), 2)}
+        costs = {}
+        for row in visible:
+            code = row.get("currency", "ILS")
+            costs[code] = round(costs.get(code, 0) + row.get("cost", 0), 2)
+        totals = {"kwh": round(sum(s.get("energy_kwh", 0) for s in visible), 3),
+                  "costs": costs, "cost": next(iter(costs.values()), 0) if len(costs) <= 1 else None}
         allowed = settings.get(CONF_USERS, [])
         can_start = is_admin or bool(user and user.id in allowed)
         session = data["active"]
@@ -339,7 +344,7 @@ async def async_setup_entry(hass: HomeAssistant, entry):
             }
             for session in reversed(visible)
         ]
-        return {"active": active, "sessions": history, "totals": totals, "charge_phase": phase, "power_w": current_power, "power_updated": power_state.last_updated.isoformat() if power_state else None, "energy_updated": energy_state.last_updated.isoformat() if energy_state else None, "energy_kwh": current_energy, "reservation": reservation, "schedule_error": data.get("schedule_error") if is_admin or (reservation and user and reservation["user_id"] == user.id) else None, "can_manage_reservation": bool(reservation and user and (is_admin or reservation["user_id"] == user.id)), "busy": bool(data["active"] or reservation or external_control), "external_control": external_control, "owner": (data["active"] or reservation or {}).get("name"), "is_admin": is_admin, "config_entry_id": entry.entry_id if is_admin else None, "can_start": can_start, "rate": float(settings.get(CONF_RATE, 0)), "version": VERSION, "suggested_email": suggested_email(user), "profile": data["profiles"].get(user.id, {}) if user else {}, "entities": {"power": settings[CONF_POWER], "energy": settings[CONF_ENERGY]}, "email_enabled": bool(settings.get("smtp_enabled")), "mail_error": data["mail_error"] if is_admin else None}
+        return {"active": active, "sessions": history, "totals": totals, "charge_phase": phase, "power_w": current_power, "power_updated": power_state.last_updated.isoformat() if power_state else None, "energy_updated": energy_state.last_updated.isoformat() if energy_state else None, "energy_kwh": current_energy, "reservation": reservation, "schedule_error": data.get("schedule_error") if is_admin or (reservation and user and reservation["user_id"] == user.id) else None, "can_manage_reservation": bool(reservation and user and (is_admin or reservation["user_id"] == user.id)), "busy": bool(data["active"] or reservation or external_control), "external_control": external_control, "owner": (data["active"] or reservation or {}).get("name"), "is_admin": is_admin, "config_entry_id": entry.entry_id if is_admin else None, "can_start": can_start, "currency": settings.get("currency", "ILS"), "rate": float(settings.get(CONF_RATE, 0)), "version": VERSION, "suggested_email": suggested_email(user), "profile": data["profiles"].get(user.id, {}) if user else {}, "entities": {"power": settings[CONF_POWER], "energy": settings[CONF_ENERGY]}, "email_enabled": bool(settings.get("smtp_enabled")), "mail_error": data["mail_error"] if is_admin else None}
 
     @callback
     def authorized(connection, msg):
@@ -444,7 +449,7 @@ async def async_setup_entry(hass: HomeAssistant, entry):
             raise ValueError("Energy sensor has no numeric reading")
         reservation = data.get("reservation")
         data["starting"] = True
-        data["active"] = {"user_id": user_id, "name": name, "start": datetime.now(timezone.utc).isoformat(), "start_kwh": start_kwh, "rate": float(settings.get(CONF_RATE, 0)), "scheduled": scheduled}
+        data["active"] = {"user_id": user_id, "name": name, "start": datetime.now(timezone.utc).isoformat(), "start_kwh": start_kwh, "currency": settings.get("currency", "ILS"), "rate": float(settings.get(CONF_RATE, 0)), "scheduled": scheduled}
         data["reservation"] = None
         try:
             await persist()

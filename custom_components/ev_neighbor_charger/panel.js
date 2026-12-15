@@ -113,7 +113,7 @@ function evHistoryRows(sessions, active, readings, range, now) {
   // the tariff, infer it from the recorded bill and its recorded energy.
   const rate = samples.length && session.rate != null ? session.rate : (energy ? cost / energy : 0);
   const cumulativeCost = value => Math.round((value >= energy ? cost : Math.min(cost, value * rate)) * 100);
-  rows.push({session, running, start, end, from, to, curve,
+  rows.push({session, running, cumulativeCost, start, end, from, to, curve,
    seconds:Math.round((to - from) / 1000),
    milliKwh:Math.round(right.value * 1000) - Math.round(left.value * 1000),
    cents:complete ? Math.round(cost * 100) : cumulativeCost(right.value) - cumulativeCost(left.value),
@@ -121,6 +121,22 @@ function evHistoryRows(sessions, active, readings, range, now) {
   });
  }
  return rows.sort((a,b) => b.start - a.start);
+}
+
+function evCurrency(code) {
+ return /^[A-Z]{3}$/.test(code) ? code : 'ILS';
+}
+function evMoney(cents, code) {
+ const currency = evCurrency(code);
+ const prefix = {ILS:'₪', USD:'$', EUR:'€', GBP:'£'}[currency] || currency+' ';
+ return prefix+(cents/100).toFixed(2);
+}
+function evAddCost(costs, session, cents) {
+ const code = evCurrency(session.currency);
+ costs.set(code, (costs.get(code) ?? 0)+cents);
+}
+function evCostText(costs, fallback) {
+ return costs.size ? Array.from(costs, ([code,cents])=>evMoney(cents,code)).join(' · ') : evMoney(0,fallback);
 }
 
 function evHistoryBuckets(rows, range, calendar) {
@@ -133,13 +149,13 @@ function evHistoryBuckets(rows, range, calendar) {
  if (group === 'hour') {
   for (let hour = 0; hour < 24; hour++) {
    for (const time of calendar.candidates(first + 'T' + String(hour).padStart(2,'0') + ':00')) {
-    buckets.set(time, {time, milliKwh:0, estimated:false});
+    buckets.set(time, {time, milliKwh:0, costs:new Map(), estimated:false});
    }
   }
  } else if (group === 'day') {
   for (let day = Date.parse(first); day <= Date.parse(last); day += EV_DAY) {
    const time = calendar.midnight(new Date(day).toISOString().slice(0,10));
-   buckets.set(time, {time, milliKwh:0, estimated:false});
+   buckets.set(time, {time, milliKwh:0, costs:new Map(), estimated:false});
   }
  }
  // Fix chart proportions to the same rounded per-row values exported to CSV.
@@ -164,9 +180,13 @@ function evHistoryBuckets(rows, range, calendar) {
    const end = Math.min(next, row.to);
    const left = row.curve(cursor), right = row.curve(end);
    const cumulative = end === row.to ? row.milliKwh : (portion ? Math.round((right.value - base) / portion * row.milliKwh) : 0);
-   if (!buckets.has(time)) buckets.set(time, {time, milliKwh:0, estimated:false});
+   if (!buckets.has(time)) buckets.set(time, {time, milliKwh:0, costs:new Map(), estimated:false});
    const bucket = buckets.get(time);
    bucket.milliKwh += cumulative - assigned;
+   // Subtract rounded cumulative readings so adjacent days reconcile to the bill.
+   const cents = cursor === row.from && end === row.to ? row.cents :
+    row.cumulativeCost(right.value) - row.cumulativeCost(left.value);
+   evAddCost(bucket.costs, row.session, cents);
    bucket.estimated ||= row.estimated || left.estimated || right.estimated;
    assigned = cumulative;
    cursor = end;
@@ -178,7 +198,7 @@ function evHistoryBuckets(rows, range, calendar) {
   const difference = (Number(last.slice(0,4)) - month.getUTCFullYear()) * 12 + Number(last.slice(5,7)) - month.getUTCMonth();
   for (let index = 0; difference <= 36 && index <= difference; index++) {
    const time = calendar.midnight(month.toISOString().slice(0,10));
-   if (!buckets.has(time)) buckets.set(time, {time, milliKwh:0, estimated:false});
+   if (!buckets.has(time)) buckets.set(time, {time, milliKwh:0, costs:new Map(), estimated:false});
    month.setUTCMonth(month.getUTCMonth() + 1);
   }
  }
@@ -187,7 +207,7 @@ function evHistoryBuckets(rows, range, calendar) {
 }
 
 function evHistoryCsv(rows, admin, zone) {
- const header = ['start','end',...(admin ? ['user'] : []),'duration_seconds','energy_kwh','cost','status','estimate','interval_start','interval_end','time_zone'];
+ const header = ['start','end',...(admin ? ['user'] : []),'duration_seconds','energy_kwh','cost','status','estimate','interval_start','interval_end','time_zone','currency'];
  const quote = value => '"' + String(value).replaceAll('"','""') + '"';
  const safeName = name => /^\s*[=+\-@\t\r\n]/.test(name) ? "'" + name : name;
  const date = time => new Date(time).toISOString();
@@ -195,7 +215,7 @@ function evHistoryCsv(rows, admin, zone) {
   date(row.start), row.running ? '' : date(row.end),
   ...(admin ? [safeName(row.session.name ?? '')] : []),
   row.seconds, (row.milliKwh/1000).toFixed(3), (row.cents/100).toFixed(2),
-  row.running ? 'active' : 'completed', row.estimated ? '≈' : '', date(row.from), date(row.to), zone
+  row.running ? 'active' : 'completed', row.estimated ? '≈' : '', date(row.from), date(row.to), zone, evCurrency(row.session.currency)
  ]);
  return '\uFEFF' + [header, ...lines].map(row => row.map(quote).join(',')).join('\r\n') + '\r\n';
 }
@@ -541,10 +561,12 @@ class EVNeighborChargerPanel extends HTMLElement {
   const offset=new Intl.DateTimeFormat('en',{timeZone:zone,timeZoneName:'longOffset'});
   const offsetText=value=>esc(offset.formatToParts(value).find(part=>part.type==='timeZoneName').value.replace('GMT','UTC'));
   const totals=rows.reduce((a,row)=>({
-   seconds:a.seconds+row.seconds,milliKwh:a.milliKwh+row.milliKwh,cents:a.cents+row.cents,estimated:a.estimated||row.estimated
-  }),{seconds:0,milliKwh:0,cents:0,estimated:false});
+   seconds:a.seconds+row.seconds,milliKwh:a.milliKwh+row.milliKwh,estimated:a.estimated||row.estimated
+  }),{seconds:0,milliKwh:0,estimated:false});
   const kwh=value=>(value/1000).toFixed(3)+' kWh';
-  const cost=value=>'₪'+(value/100).toFixed(2);
+  const costs=new Map();
+  for(const row of rows)evAddCost(costs,row.session,row.cents);
+  const costText=map=>evCostText(map,this._data.currency);
   const minutes=seconds=>(seconds/60).toFixed(1)+' '+h.minutes;
   const mark=estimated=>estimated?'≈ ':'';
   const admin=Boolean(this._data.is_admin);
@@ -567,7 +589,7 @@ class EVNeighborChargerPanel extends HTMLElement {
    return;
   }
   update('#history-totals',[
-   [t[5],mark(totals.estimated)+kwh(totals.milliKwh)],[t[6],mark(totals.estimated)+cost(totals.cents)],
+   [t[5],mark(totals.estimated)+kwh(totals.milliKwh)],[t[6],mark(totals.estimated)+costText(costs)],
    [h.duration,minutes(totals.seconds)],[h.sessions,rows.length]
   ].map(([label,value])=>`<div><small>${label}</small><strong><bdi>${value}</bdi></strong></div>`).join(''));
 
@@ -577,7 +599,7 @@ class EVNeighborChargerPanel extends HTMLElement {
    const max=buckets.reduce((peak,bucket)=>Math.max(peak,bucket.milliKwh),1);
    const label=new Intl.DateTimeFormat(lang,{timeZone:zone,
     ...(group==='hour'?{hour:'2-digit',minute:'2-digit'}:group==='day'?{day:'numeric',month:'short'}:{month:'short',year:'numeric'})});
-   const detail=bucket=>`${group==='hour'?dateText(bucket.time)+' '+offsetText(bucket.time):esc(label.format(bucket.time))} · ${mark(bucket.estimated)}${kwh(bucket.milliKwh)}`;
+   const detail=bucket=>`${group==='hour'?dateText(bucket.time)+' '+offsetText(bucket.time):esc(label.format(bucket.time))} · ${mark(bucket.estimated)}${kwh(bucket.milliKwh)} · ${mark(bucket.estimated)}${costText(bucket.costs)}`;
    let selected=buckets.find(bucket=>bucket.time===this._historyBucket);
    if(!selected)selected=buckets.reduce((best,bucket)=>!best||bucket.milliKwh>=best.milliKwh?bucket:best,null);
    const focused=chartNode.querySelector?.(':focus')?.dataset.time;
@@ -606,7 +628,7 @@ class EVNeighborChargerPanel extends HTMLElement {
     <div><small>${t[9]}</small> <bdi>${dateText(row.start)} ${offsetText(row.start)}</bdi></div>
     <div><small>${t[10]}</small> ${row.running?`<span class="history-running">${t[2]}</span>`:`<bdi>${dateText(row.end)} ${offsetText(row.end)}</bdi>`}</div>
    </div>
-   <div class="history-values"><bdi>${minutes(row.seconds)}</bdi><bdi>${mark(row.estimated)}${kwh(row.milliKwh)}</bdi><bdi>${mark(row.estimated)}${cost(row.cents)}</bdi></div>
+   <div class="history-values"><bdi>${minutes(row.seconds)}</bdi><bdi>${mark(row.estimated)}${kwh(row.milliKwh)}</bdi><bdi>${mark(row.estimated)}${evMoney(row.cents,row.session.currency)}</bdi></div>
   </li>`).join(''):`<li class="history-empty">${h.empty}</li>`);
  }
  _downloadHistory(rows,admin,zone){
@@ -628,7 +650,7 @@ class EVNeighborChargerPanel extends HTMLElement {
   // hass.states can be stale after a mobile reconnect and must not override them.
   const currentEnergy=d.energy_kwh,power=d.power_w;
   const used=a?(currentEnergy==null?null:Math.max(0,currentEnergy-a.start_kwh)):0;
-  node.innerHTML=`<div class="metric power"><small>${t[7]}</small><strong>${power==null?'—':power.toFixed(0)} <span>W</span></strong><div class="metric-detail">${power==null?'—':(power/1000).toFixed(2)} kW</div></div><div class="metric"><small>${t[5]}</small><strong>${used==null?'—':used.toFixed(3)} <span>kWh</span></strong></div><div class="metric"><small>${t[6]}</small><strong><span>₪</span>${used==null?'—':(used*(a?.rate??d.rate??0)).toFixed(2)}</strong></div>`;
+  node.innerHTML=`<div class="metric power"><small>${t[7]}</small><strong>${power==null?'—':power.toFixed(0)} <span>W</span></strong><div class="metric-detail">${power==null?'—':(power/1000).toFixed(2)} kW</div></div><div class="metric"><small>${t[5]}</small><strong>${used==null?'—':used.toFixed(3)} <span>kWh</span></strong></div><div class="metric"><small>${t[6]}</small><strong><bdi>${used==null?'—':evMoney(Math.round(used*(a?.rate??d.rate??0)*100),a? a.currency:d.currency)}</bdi></strong></div>`;
 
  }
  _render(){
@@ -687,7 +709,7 @@ class EVNeighborChargerPanel extends HTMLElement {
   }
 
   </style><main class="evwrap" dir="${lang==='he'?'rtl':'ltr'}"><div class="evtop">${d.is_admin?`<button id="ha-menu" class="settings-button" aria-label="${esc(x.menu)}">☰</button>`:''}<h1><img class="brand-icon" src="/ev_neighbor_charger/icon.png" alt=""> ${t[0]} <small class="version">v${esc(d.version||'…')}</small></h1>${d.is_admin?`<button class="settings-button" id="integration-settings" aria-label="${esc(x.integrationSettings)}" title="${esc(x.integrationSettings)}">⚙</button>`:'' }${d.can_start?`<button class="settings-button" id="profile-settings" aria-label="${lang==='ru'?'Настройки почты':lang==='he'?'הגדרות דוא״ל':'Email settings'}">@</button>`:''}<select id="language" aria-label="${t[22]}">${[['ru','Русский'],['en','English'],['he','עברית']].map(([k,v])=>`<option value="${k}" ${k===lang?'selected':''}>${v}</option>`).join('')}</select></div><div id="message" role="status">${esc(this._error||'')}</div>
-  <section class="card charge-card"><h2 class="status" id="charge-status">${esc(this._statusText())}</h2>${d.busy&&(d.owner||a?.name)?`<div class="charging-owner"><div class="owner-label">${t[11]}</div><bdi class="owner-name">${esc(d.owner||a?.name)}</bdi></div>`:''}${a?`<p class="session-start">${t[9]} · ${esc(date(a.start))}</p>`:''}${d.reservation?`<p class="session-start">${esc(x.when)} · <b>${esc(date(d.reservation.start_at))}</b></p>`:''}${d.schedule_error?`<p role="alert">${esc(d.schedule_error)}</p>`:''}<div id="live" class="stats"></div><div class="session-footer"><span class="rate">₪${Number(a?.rate??d.rate??0).toFixed(2)} / kWh</span>${!d.busy&&!this._starting?`<button id="start" ${!d.can_start?'disabled':''}>${t[4]} <span aria-hidden="true">↗</span></button><button id="schedule" ${!d.can_start?'disabled':''}>${esc(x.schedule)}</button>`:''}${d.can_manage_reservation?`<button id="start-now">${esc(x.now)}</button><button id="edit-schedule">${esc(x.edit)}</button><button id="cancel-schedule">${esc(x.cancel)}</button>`:''}</div>${this._editingSchedule&&(!d.busy||d.can_manage_reservation)?`<div class="form" style="margin-top:20px"><label>${esc(x.when)} (${esc(x.local)})<br><input id="schedule-time" type="datetime-local" value="${esc(this._scheduleDraft||'')}"></label><button id="save-schedule" ${this._schedulePending?'disabled':''}>${esc(x.confirm)}</button><button id="close-schedule">${esc(x.close)}</button></div>`:''}</section>
+  <section class="card charge-card"><h2 class="status" id="charge-status">${esc(this._statusText())}</h2>${d.busy&&(d.owner||a?.name)?`<div class="charging-owner"><div class="owner-label">${t[11]}</div><bdi class="owner-name">${esc(d.owner||a?.name)}</bdi></div>`:''}${a?`<p class="session-start">${t[9]} · ${esc(date(a.start))}</p>`:''}${d.reservation?`<p class="session-start">${esc(x.when)} · <b>${esc(date(d.reservation.start_at))}</b></p>`:''}${d.schedule_error?`<p role="alert">${esc(d.schedule_error)}</p>`:''}<div id="live" class="stats"></div><div class="session-footer"><span class="rate"><bdi>${evMoney(Math.round((a?.rate??d.rate??0)*100),a? a.currency:d.currency)} / kWh</bdi></span>${!d.busy&&!this._starting?`<button id="start" ${!d.can_start?'disabled':''}>${t[4]} <span aria-hidden="true">↗</span></button><button id="schedule" ${!d.can_start?'disabled':''}>${esc(x.schedule)}</button>`:''}${d.can_manage_reservation?`<button id="start-now">${esc(x.now)}</button><button id="edit-schedule">${esc(x.edit)}</button><button id="cancel-schedule">${esc(x.cancel)}</button>`:''}</div>${this._editingSchedule&&(!d.busy||d.can_manage_reservation)?`<div class="form" style="margin-top:20px"><label>${esc(x.when)} (${esc(x.local)})<br><input id="schedule-time" type="datetime-local" value="${esc(this._scheduleDraft||'')}"></label><button id="save-schedule" ${this._schedulePending?'disabled':''}>${esc(x.confirm)}</button><button id="close-schedule">${esc(x.close)}</button></div>`:''}</section>
 
   ${d.can_start&&(!d.profile?.email||this._editingEmail)?`<section class="card"><h2 class="section-title">${t[13]}</h2><div class="form"><label>${t[14]}<br><input id="email" type="email" dir="ltr" autocomplete="email" value="${esc(this._draft??d.profile?.email??d.suggested_email??'')}"></label><button id="save">${t[15]}</button></div><p class="mail-note">${t[22]}: ${lang==='he'?'עברית':lang==='ru'?'Русский':'English'}</p>${!d.email_enabled?`<p>${t[17]}</p>`:''}${d.mail_error?`<p>${t[27]}</p>`:''}</section>`:''}
   <section class="card history-card"><div class="history-heading">

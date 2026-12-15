@@ -278,3 +278,35 @@ test('year chart groups by calendar month and active history refreshes against n
  p._data.energy_kwh=null;
  assert.equal(p._historyResults(now).rows[0].milliKwh,1000);
 });
+
+test('selecting a day shows the recorded cost next to energy and separates currencies',()=>{
+ const {p,nodes,history}=setup();
+ const range=['2026-12-01','2027-01-01'].map(Date.parse);
+ const session={start:'2026-12-07T00:00Z',end:'2026-12-07T03:00Z',energy_kwh:19.21,cost:10.37};
+ const rows=history.evHistoryRows([session,{...session,start:'2026-12-07T04:00Z',
+  end:'2026-12-07T05:00Z',currency:'EUR',energy_kwh:1,cost:0.40}],null,{},range,range[1]);
+ p._data={currency:'USD'}; p._hass.language='en';p._hass.config={time_zone:'UTC'};
+ p._historyResults=()=>({rows,range,meter:{state:'ready'}});
+ p._historyCalendar=()=>history.evCalendar('UTC');p._historyZone='UTC';
+ for(const key of ['results','chart','totals'])nodes['#history-'+key]={};
+ p._renderHistory();
+ const chart=nodes['#history-chart'];
+ chart.onclick({target:{closest:()=>({dataset:{time:String(Date.parse('2026-12-07'))}})}});
+ assert.match(chart.innerHTML,/Dec 7 · 20.210 kWh · €0.40 · ₪10.37/);
+ assert.match(nodes['#history-totals'].innerHTML,/€0.40 · ₪10.37/);
+ assert.match(history.evHistoryCsv(rows,false,'UTC'),/"currency"[\s\S]*"EUR"[\s\S]*"ILS"/);
+});
+test('a cross-midnight bill splits without gaining cents',()=>{
+ const {evHistoryRows,evHistoryBuckets,evCalendar}=setup().history;
+ const range=['2026-12-07','2026-12-09'].map(Date.parse);
+ const rows=evHistoryRows([{start:'2026-12-07T23:00Z',end:'2026-12-08T01:00Z',
+  energy_kwh:2,cost:1.01,currency:'USD'}],null,{},range,range[1]);
+ const parts=evHistoryBuckets(rows,range,evCalendar('UTC')).buckets;
+ assert.deepEqual(Array.from(parts,b=>b.costs.get('USD')),[51,50]);
+});
+test('live cost follows active currency and legacy sessions remain ILS',()=>{
+ const {p,nodes}=setup();const r=reading();r.currency='EUR';p._accept(r);
+ assert.match(nodes['#live'].innerHTML,/₪1.30/);
+ p._accept({...r,active:{...r.active,currency:'USD'}});
+ assert.match(nodes['#live'].innerHTML,/\$1.30/);
+});

@@ -8,9 +8,9 @@ import smtplib
 import ssl
 
 LABELS = {
- "en": ["Charging started", "Charging finished", "Monthly charging report", "Start", "End", "Duration (minutes)", "Energy (kWh)", "Cost (ILS)", "Rate (ILS/kWh)", "Reason", "Total"],
- "ru": ["Зарядка началась", "Зарядка завершена", "Ежемесячный отчёт о зарядках", "Начало", "Окончание", "Длительность (мин)", "Энергия (кВт·ч)", "Стоимость (₪)", "Тариф (₪/кВт·ч)", "Причина", "Итого"],
- "he": ["הטעינה התחילה", "הטעינה הסתיימה", "דוח טעינה חודשי", "התחלה", "סיום", "משך (דקות)", "אנרגיה (קוט״ש)", "עלות (₪)", "תעריף (₪ לקוט״ש)", "סיבה", "סך הכול"],
+ "en": ["Charging started", "Charging finished", "Monthly charging report", "Start", "End", "Duration (minutes)", "Energy (kWh)", "Cost", "Rate per kWh", "Reason", "Total"],
+ "ru": ["Зарядка началась", "Зарядка завершена", "Ежемесячный отчёт о зарядках", "Начало", "Окончание", "Длительность (мин)", "Энергия (кВт·ч)", "Стоимость", "Тариф за кВт·ч", "Причина", "Итого"],
+ "he": ["הטעינה התחילה", "הטעינה הסתיימה", "דוח טעינה חודשי", "התחלה", "סיום", "משך (דקות)", "אנרגיה (קוט״ש)", "עלות", "תעריף לקוט״ש", "סיבה", "סך הכול"],
 }
 REASONS = {"en": {"idle_timeout": "Low power automatic shutoff", "switch_off": "Switch turned off", "completed": "Completed"}, "ru": {"idle_timeout": "Автоотключение: низкая мощность", "switch_off": "Выключатель отключён", "completed": "Завершено"}, "he": {"idle_timeout": "כיבוי אוטומטי עקב הספק נמוך", "switch_off": "המתג כובה", "completed": "הושלם"}}
 
@@ -43,18 +43,27 @@ def make_message(job, sender, tz):
     msg["To"] = job["email"]
     msg["Subject"] = subject
     rows = [session_row(r, tz, language) for r in records]
-    total = f"{labels[10]}: {sum(r.get('energy_kwh', 0) for r in records):.3f} kWh · {sum(r.get('cost', 0) for r in records):.2f} ILS"
+    columns = labels[3:10] + [{"en": "Currency", "ru": "Валюта", "he": "מטבע"}[language]]
+    totals = {}
+    for record, row in zip(records, rows):
+        currency = record.get("currency", "ILS")
+        row.append(currency)
+        energy, cost = totals.get(currency, (0, 0))
+        totals[currency] = energy + record.get("energy_kwh", 0), round(cost + record.get("cost", 0), 2)
+    total = "\n".join(f"{labels[10]}: {energy:.3f} kWh · {cost:.2f} {code}"
+                      for code, (energy, cost) in sorted(totals.items()))
     body = subject + "\n" + (job.get("name") or "") + "\n\n"
-    body += "\n\n".join("\n".join(f"{label}: {value}" for label, value in zip(labels[3:10], row)) for row in rows)
+    body += "\n\n".join("\n".join(f"{label}: {value}" for label, value in zip(columns, row)) for row in rows)
     if job["kind"] != "start":
         body += "\n\n" + total
     msg.set_content(body)
     if job["kind"] == "monthly":
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(labels[3:10])
+        writer.writerow(columns)
         writer.writerows(rows)
-        writer.writerow([labels[10], "", "", sum(r.get("energy_kwh", 0) for r in records), sum(r.get("cost", 0) for r in records)])
+        for code, (energy, cost) in sorted(totals.items()):
+            writer.writerow([labels[10], "", "", energy, cost, "", "", code])
         msg.add_attachment(output.getvalue().encode("utf-8-sig"), maintype="text", subtype="csv", filename=f"charging-{job['month']}.csv")
     return msg
 

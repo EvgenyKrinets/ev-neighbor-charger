@@ -19,7 +19,7 @@ Share one EV charger through Home Assistant. The Home Assistant domain remains `
 - Optional Assist tools for personal charging, reservations, status and costs in Russian, English and Hebrew.
 
 - One charger with a switch, cumulative energy meter (Wh/kWh) and power sensor (W/kW).
-- UI configuration, tariff in ILS, selected Home Assistant users and automatic shutoff.
+- UI configuration, tariff in one of 32 currencies (default ILS), selected Home Assistant users and automatic shutoff.
 - Live power, session energy and cost, with preparing / charging / finishing states.
 - Mobile charging history with calendar presets and a custom date-and-time range in the Home Assistant time zone. The panel remembers the last selection per account on the device.
 - History totals, energy chart, session cards and manual CSV use the same period and user filter. Administrators can filter by neighbor. Each neighbor can see and export their own sessions.
@@ -46,6 +46,16 @@ The charger must be off and the energy sensor numeric before starting a session.
 The panel displays a **⚙ gear** only for Home Assistant administrators. Press it to open the EV Charger integration page in **Settings → Devices & services**. Select **Configure** there to edit the charger switch, power and energy sensors, tariff, authorized users, shutdown timer or outgoing email settings. Home Assistant integration configuration is not the same as the user's **@** email profile button. The gear is not shown to neighbors, and the server does not expose the configuration entry ID to non-admins.
 
 Home Assistant versions that classify the integration as a helper may show the existing entry under **Settings → Devices & services → Helpers**. If **Add integration** says *Only one charger can be configured*, the instance already exists. Do not delete it merely to find settings.
+
+## Chart costs and billing currency
+
+Select any bar in **History** to see energy and cost for that hour, day or month. The chart uses the same account and period filters as the totals. Sessions crossing midnight are split using available meter readings. The ≈ mark identifies an estimate. The final session cost is preserved across the split.
+
+In **EV Charger → Configure → Charging and access**, choose the currency and enter the price per kWh in that currency. This is a billing setting, with no exchange-rate conversion. The currency and rate are saved at the start of each session. Earlier sessions without a currency remain in ILS. Totals are grouped by currency in the panel, email reports and Assist. CSV exports include the currency code. Amounts use two decimal places.
+
+**Русский** — Нажмите на столбец в истории, чтобы увидеть энергию и стоимость за час, день или месяц. В разделе «Зарядка и доступ» выберите валюту и задайте в ней цену за кВт·ч. Старые сеансы сохранят прежнюю валюту. Пересчёта по курсу нет.
+
+**עברית** — לחצו על עמודה בהיסטוריה כדי לראות את צריכת האנרגיה ואת העלות לשעה, ליום או לחודש. בהגדרות הטעינה בחרו מטבע והזינו מחיר לקוט״ש במטבע זה. בחירת המטבע חלה על טעינות חדשות בלבד. אין המרה לפי שערי חליפין.
 
 ## External switch control
 

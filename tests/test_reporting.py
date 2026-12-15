@@ -14,6 +14,16 @@ class ReportTests(unittest.TestCase):
         self.record = {'start':'2026-09-30T20:30:00+00:00','end':'2026-09-30T22:30:00+00:00','rate':0.65,'energy_kwh':10,'cost':6.5,'reason':'idle_timeout'}
         self.job = {'kind':'monthly','month':'2026-10','email':'client@example.com','language':'ru','records':[self.record]}
 
+    def test_separate_currency_totals(self):
+        job = {**self.job, "records": [self.record, {**self.record, "currency": "EUR"}]}
+        msg = reporting.make_message(job, "sender@example.com", timezone.utc)
+        body = msg.get_body().get_content()
+        self.assertIn("6.50 EUR", body)
+        self.assertIn("6.50 ILS", body)
+        csv = next(msg.iter_attachments()).get_payload(decode=True).decode("utf-8-sig")
+        self.assertIn("10,6.5,,,EUR", csv)
+        self.assertIn("10,6.5,,,ILS", csv)
+
     def test_email_validation(self):
         self.assertTrue(reporting.valid_email('client+ev@example.com'))
         for value in ['x', 'a@b', 'a@example.com\nBcc:other@example.com', 'a@example.com,b@example.com']:

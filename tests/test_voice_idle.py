@@ -180,3 +180,12 @@ class VoiceIdleTests(unittest.IsolatedAsyncioTestCase):
         result = await self.station.run("History", {}, self.context)
         self.assertEqual((result["sessions"], result["cost_ils"]), (1, 16.2))
         self.assertNotIn("user_id", str(result))
+
+    async def test_mixed_currency_history(self):
+        await self.setup_station()
+        for code in ["USD", "EUR"]:
+            self.data["sessions"].append(dict(user_id="one", start="2026-12-01T20:00:00+00:00",
+                end="2026-12-01T23:00:00+00:00", energy_kwh=10, currency=code, cost=5))
+        result = await self.station.run("History", {}, self.context)
+        self.assertEqual(result["costs_by_currency"], {"EUR": 5, "USD": 5})
+        self.assertNotIn("cost_ils", result)

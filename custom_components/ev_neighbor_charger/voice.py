@@ -14,7 +14,7 @@ PROMPT = (
     "For questions use EVStationStatus or EVStationHistory only. "
     "Ask for clarification on ambiguous requests. Do not repeat a failed command. "
     "Report only confirmed outcomes. A start request does not mean power is flowing. "
-    "Use the user's language (Russian, Hebrew or English)."
+    "Report costs separately by currency. Use the user's language (Russian, Hebrew or English)."
 )
 TOOLS = {
     "Status": "Check availability, my charging session, power, current cost or reservation.",
@@ -55,10 +55,14 @@ class Station:
         if own:
             row = max(own, key=lambda r: datetime.fromisoformat(r["end"]))
             last = dict(start=local(row["start"]), end=local(row["end"]),
-                        energy_kwh=row["energy_kwh"], cost_ils=row["cost"])
+                        energy_kwh=row["energy_kwh"], currency=row.get("currency", "ILS"), cost=row["cost"])
+        costs = {}
+        for row in rows:
+            code = row.get("currency", "ILS")
+            costs[code] = round(costs.get(code, 0) + row["cost"], 2)
         return {"last_completed": last, "month_by_end_date": month, "sessions": len(rows),
                 "energy_kwh": round(sum(r["energy_kwh"] for r in rows), 3),
-                "cost_ils": round(sum(r["cost"] for r in rows), 2)}
+                "costs_by_currency": costs, **({"cost_ils": costs["ILS"]} if set(costs) == {"ILS"} else {})}
 
     def status(self, uid):
         active, booking = self.data["active"], self.data.get("reservation")
@@ -79,7 +83,7 @@ class Station:
                     "finishing" if active.get("has_load") else "preparing")
             result = dict(status=phase, mine=True, power_w=power, start=active["start"])
             if used is not None and used >= 0:
-                result.update(energy_kwh=round(used, 3), cost_ils=round(used * active["rate"], 2))
+                result.update(energy_kwh=round(used, 3), currency=active.get("currency", "ILS"), cost=round(used * active["rate"], 2))
             return result
         if state == "on":
             return {"status": "external_control"}
@@ -87,7 +91,7 @@ class Station:
             return {"status": "reserved", "mine": True, "start_at": booking["start_at"],
                     "retry_pending": bool(self.data.get("schedule_error"))}
         return {"status": "available" if self.reading(CONF_ENERGY, "kwh") is not None else "unavailable",
-                "rate_ils_per_kwh": float(self.settings.get(CONF_RATE, 0))}
+                "currency": self.settings.get("currency", "ILS"), "rate_per_kwh": float(self.settings.get(CONF_RATE, 0))}
 
     async def run(self, action, args, context):
         uid = getattr(context, "user_id", None)
